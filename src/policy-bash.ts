@@ -1,5 +1,10 @@
+import { ASK } from "./constants.ts";
 import { findLastWildcardMatch, matchesWildcard } from "./matcher.ts";
-import { analyzeShellCommand, type ShellCommandAnalysis } from "./shell.ts";
+import {
+  analyzeShellCommand,
+  type ShellCommandAnalysis,
+  type ShellComplexity,
+} from "./shell.ts";
 import type {
   AllowAlwaysMode,
   AllowAlwaysRule,
@@ -47,18 +52,18 @@ function bashFallbackResolution(config: PermissionConfig): PolicyResolution {
 
 /**
  * Resolves one bash segment against bash rules.
- * Returns undefined if a complex segment fails to match a rule.
+ * Returns undefined if a non-simple segment fails to match a rule.
  */
 function resolveBashSegment(
   config: PermissionConfig,
   segment: string,
-  isComplex: boolean
+  complexity: ShellComplexity
 ): PolicyResolution | undefined {
   const match = findLastWildcardMatch(config.bash, segment);
   if (!match) {
-    return isComplex ? undefined : bashFallbackResolution(config);
+    return complexity !== "simple" ? undefined : bashFallbackResolution(config);
   }
-  if (isComplex && !appliesWhenComplex(match.state)) {
+  if (complexity !== "simple" && !appliesWhenComplex(match.state)) {
     return undefined;
   }
   return {
@@ -88,6 +93,21 @@ function combineBashSegmentResolutions(
 }
 
 /**
+ * True when every piped segment has an explicit allow match.
+ */
+function pipedSegmentsAllAllowed(
+  config: PermissionConfig,
+  segments: readonly string[]
+): boolean {
+  if (segments.length === 0) {return false;}
+  for (const segment of segments) {
+    const match = findLastWildcardMatch(config.bash, segment);
+    if (!match || match.state !== "allow") {return false;}
+  }
+  return true;
+}
+
+/**
  * Resolves bash policy, including command splitting.
  */
 export function resolveBashPolicy(
@@ -97,10 +117,22 @@ export function resolveBashPolicy(
   const analysis = bashAnalysisOf(request);
   const votes: PolicyResolution[] = [];
   for (const segment of analysis.segments) {
-    const resolution = resolveBashSegment(config, segment, analysis.isComplex);
+    const resolution = resolveBashSegment(config, segment, analysis.complexity);
     if (resolution) {votes.push(resolution);}
   }
-  return combineBashSegmentResolutions(votes) ?? bashFallbackResolution(config);
+  const combined = combineBashSegmentResolutions(votes);
+  if (combined) {return combined;}
+
+  if (
+    analysis.complexity === "piped"
+    && pipedSegmentsAllAllowed(config, analysis.segments)
+  ) {
+    return {
+      state: config.settings.piped_allow_fallback ?? ASK,
+      source: "piped-fallback",
+    };
+  }
+  return bashFallbackResolution(config);
 }
 
 /**
@@ -138,7 +170,7 @@ export function findBashSessionApproval(
   }
 
   const analysis = bashAnalysisOf(request);
-  if (analysis.isComplex) {return undefined;} // complex only has full exact match
+  if (analysis.complexity !== "simple") {return undefined;} // non-simple only has full exact match
 
   // check segments with wildcard / exact
   let lastMatch: AllowAlwaysRule | undefined;
@@ -161,7 +193,7 @@ export function resolveAllowAlwaysMode(
   if (request.toolName !== "bash") {return "exact";}
 
   const analysis = bashAnalysisOf(request);
-  if (analysis.isComplex) {return "exact";}
+  if (analysis.complexity !== "simple") {return "exact";}
   if (analysis.segments.length > 1) {return "wildcard-list";}
   if (analysis.segments.length === 1) {return "wildcard";}
   return "exact";

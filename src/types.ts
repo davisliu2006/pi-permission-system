@@ -28,6 +28,8 @@ export interface PermissionSettings {
   ai_model?: string;
   /** Criteria prompt override for what "auto" may allow. */
   auto_allow_criteria?: string;
+  /** Fallback policy for piped bash commands where every segment is allowed. */
+  piped_allow_fallback?: PermissionState;
 }
 
 export interface PermissionConfig {
@@ -84,7 +86,7 @@ export interface PermissionRequest {
 
 // resolved policy
 
-export type PolicySource = "default" | "tool" | "bash" | "external";
+export type PolicySource = "default" | "tool" | "bash" | "external" | "piped-fallback";
 
 /**
  * A resolved policy.

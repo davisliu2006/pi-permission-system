@@ -20,6 +20,7 @@ import {
   formatIgnoredSectionWarning,
   IGNORED_AI_MODEL_WARNING,
   IGNORED_AUTO_ALLOW_CRITERIA_WARNING,
+  IGNORED_PIPED_ALLOW_FALLBACK_WARNING,
   IGNORED_DEFAULT_WARNING,
   IGNORED_IGNORE_GLOBAL_LOCAL_ONLY_WARNING,
   IGNORED_IGNORE_GLOBAL_WARNING,
@@ -120,6 +121,17 @@ function normalizeSettings(
       warnings.push({
         path: configPath,
         message: IGNORED_AUTO_ALLOW_CRITERIA_WARNING,
+      });
+    }
+  }
+  if (record.piped_allow_fallback !== undefined) {
+    const fallback = toPermissionState(record.piped_allow_fallback);
+    if (fallback !== undefined) {
+      settings.piped_allow_fallback = fallback;
+    } else {
+      warnings.push({
+        path: configPath,
+        message: IGNORED_PIPED_ALLOW_FALLBACK_WARNING,
       });
     }
   }

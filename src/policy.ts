@@ -84,6 +84,9 @@ export function describePolicy(policy: PolicyResolution): string {
   if (policy.source === "external") {
     return `${policy.state} (external_directory rule for ${JSON.stringify(policy.matchedPattern ?? "")})`;
   }
+  if (policy.source === "piped-fallback") {
+    return `${policy.state} (piped allow fallback)`;
+  }
   if (policy.source === "tool") {
     return `${policy.state} (tool rule)`;
   }

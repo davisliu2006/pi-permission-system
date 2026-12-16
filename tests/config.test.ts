@@ -13,6 +13,7 @@ import {
 import {
   IGNORED_AI_MODEL_WARNING,
   IGNORED_AUTO_ALLOW_CRITERIA_WARNING,
+  IGNORED_PIPED_ALLOW_FALLBACK_WARNING,
   IGNORED_IGNORE_GLOBAL_LOCAL_ONLY_WARNING,
   IGNORED_IGNORE_GLOBAL_WARNING,
 } from "../src/warning-strings.ts";
@@ -139,6 +140,7 @@ test("normalizes and merges settings", () => {
       settings: {
         ai_model: " deepseek/deepseek-flash ",
         auto_allow_criteria: "  read-only commands  ",
+        piped_allow_fallback: "auto",
       },
     },
     "test.jsonc",
@@ -147,13 +149,18 @@ test("normalizes and merges settings", () => {
   );
   assert.equal(normalized.settings.ai_model, "deepseek/deepseek-flash");
   assert.equal(normalized.settings.auto_allow_criteria, "read-only commands");
+  assert.equal(normalized.settings.piped_allow_fallback, "auto");
   assert.equal(warnings.length, 0);
 
   const ignoredWarnings: ConfigWarning[] = [];
   const ignored = normalizeConfig(
     {
       default: "ask",
-      settings: { ai_model: "not-a-ref", auto_allow_criteria: "   " },
+      settings: {
+        ai_model: "not-a-ref",
+        auto_allow_criteria: "   ",
+        piped_allow_fallback: "sometimes",
+      },
     },
     "test.jsonc",
     ignoredWarnings,
@@ -161,9 +168,14 @@ test("normalizes and merges settings", () => {
   );
   assert.equal(ignored.settings.ai_model, undefined);
   assert.equal(ignored.settings.auto_allow_criteria, undefined);
+  assert.equal(ignored.settings.piped_allow_fallback, undefined);
   assert.deepEqual(
     ignoredWarnings.map((warning) => warning.message),
-    [IGNORED_AI_MODEL_WARNING, IGNORED_AUTO_ALLOW_CRITERIA_WARNING]
+    [
+      IGNORED_AI_MODEL_WARNING,
+      IGNORED_AUTO_ALLOW_CRITERIA_WARNING,
+      IGNORED_PIPED_ALLOW_FALLBACK_WARNING,
+    ]
   );
 
   const merged = mergeConfigs(
@@ -175,6 +187,7 @@ test("normalizes and merges settings", () => {
       settings: {
         ai_model: "deepseek/deepseek-flash",
         auto_allow_criteria: "safe reads",
+        piped_allow_fallback: "ask",
       },
     },
     {
@@ -185,11 +198,13 @@ test("normalizes and merges settings", () => {
       settings: {
         ai_model: "deepseek/deepseek-pro",
         auto_allow_criteria: "reversible edits",
+        piped_allow_fallback: "allow",
       },
     }
   );
   assert.equal(merged.settings.ai_model, "deepseek/deepseek-pro");
   assert.equal(merged.settings.auto_allow_criteria, "reversible edits");
+  assert.equal(merged.settings.piped_allow_fallback, "allow");
 
   const keptGlobal = mergeConfigs(
     {
@@ -200,6 +215,7 @@ test("normalizes and merges settings", () => {
       settings: {
         ai_model: "deepseek/deepseek-flash",
         auto_allow_criteria: "safe reads",
+        piped_allow_fallback: "ask",
       },
     },
     {
@@ -212,6 +228,7 @@ test("normalizes and merges settings", () => {
   );
   assert.equal(keptGlobal.settings.ai_model, "deepseek/deepseek-flash");
   assert.equal(keptGlobal.settings.auto_allow_criteria, "safe reads");
+  assert.equal(keptGlobal.settings.piped_allow_fallback, "ask");
 });
 
 test("normalizes settings.ignore_global for local config only", () => {

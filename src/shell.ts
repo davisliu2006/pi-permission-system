@@ -1,38 +1,37 @@
+export type ShellComplexity = "simple" | "piped" | "complex";
+
 /**
- * Result of a conservative shell scan.
+ * Shell scan result: complexity and segments.
  *
- * When `isComplex` is false, `segments` are commands separated only by `;`,
- * `&&`, `||`, or newlines (or a single command).
- *
- * When `isComplex` is true because of `|` / `|&`, `segments` are still filled
- * so deny rules can be checked per stage. Other complex syntax returns empty
- * `segments`.
+ * - "simple" commands are separated only by `;`, `&&`, `||`, or newlines.
+ * - "piped" commands may be seperated by `|` or `|&`.
+ * - "complex" commands contain substitutions, parentheses, bare `&`,
+ *   or other unsafe syntax. They are not seperated into segments.
  */
 export type ShellCommandAnalysis = {
-  isComplex: boolean;
+  complexity: ShellComplexity;
   segments: string[];
 };
 
-const COMPLEX: ShellCommandAnalysis = { isComplex: true, segments: [] };
+const COMPLEX: ShellCommandAnalysis = { complexity: "complex", segments: [] };
 
 /**
  * Conservative shell command scanner.
- * This is not a full parser and is biased toward `isComplex: true`.
+ * This is not a full parser and is biased toward non-simple results.
  *
  * Splits on:
  * - `;`, `&&`, `||`, and newlines outside quotes
- * - '|' and '|&' outside quotes (also treated as complex)
+ * - `|` and `|&` outside quotes (marks as "piped")
  *
- * Treats as complex:
- * - Substitutions like `command` and $(command)
- * - Pipes `|` and background `&`
- * - Parentheses
+ * Treats as "complex":
+ * - Substitutions like `\`command\`` and `$(command)`
+ * - Background `&`, parentheses, and unterminated quotes
  */
 export function analyzeShellCommand(command: string): ShellCommandAnalysis {
   let quote: "'" | '"' | undefined;
   let index = 0;
   let current = "";
-  let isComplex = false;
+  let complexity: ShellComplexity = "simple";
   const segments: string[] = [];
 
   const pushCurrent = (): void => {
@@ -113,7 +112,7 @@ export function analyzeShellCommand(command: string): ShellCommandAnalysis {
         index += 2;
         continue;
       }
-      isComplex = true;
+      complexity = "piped";
       index += command[index+1] === "&" ? 2 : 1;
       continue;
     }
@@ -133,7 +132,7 @@ export function analyzeShellCommand(command: string): ShellCommandAnalysis {
 
   pushCurrent();
   return {
-    isComplex,
+    complexity,
     segments: segments.length > 0 ? segments : [""],
   };
 }

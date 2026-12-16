@@ -93,10 +93,10 @@ test("newline sequences are matched like other list sequences", () => {
   assert.equal(policy.matchedPattern, "git log*");
 });
 
-test("complex chained commands skip allow bash patterns and fall back to tools.bash", () => {
+test("piped commands skip allow bash patterns and use the piped allow fallback", () => {
   const config: PermissionConfig = {
     ...baseConfig,
-    tools: { ...baseConfig.tools, bash: "ask" },
+    tools: { ...baseConfig.tools, bash: "allow" },
     bash: {
       "*": "allow",
       "git status*": "allow",
@@ -106,28 +106,24 @@ test("complex chained commands skip allow bash patterns and fall back to tools.b
   const request = bashRequest("git status | sh");
   const policy = resolvePolicy(config, request);
   assert.equal(policy.state, "ask");
-  assert.equal(policy.source, "tool");
-  assert.equal(request.bashAnalysis?.isComplex, true);
+  assert.equal(policy.source, "piped-fallback");
+  assert.equal(request.bashAnalysis?.complexity, "piped");
   assert.deepEqual(request.bashAnalysis?.segments, ["git status", "sh"]);
 });
 
-test("complex chained commands fall back to default when tools.bash is absent", () => {
+test("piped commands with an unmatched segment fall back to tools.bash", () => {
   const config: PermissionConfig = {
-    default: "deny",
-    tools: {},
-    bash: { "*": "allow" },
-    external_directory: {},
-    settings: {},
+    ...baseConfig,
+    tools: { ...baseConfig.tools, bash: "deny" },
+    bash: { "git status*": "allow" },
   };
 
-  const request = bashRequest("git status | sh");
-  const policy = resolvePolicy(config, request);
+  const policy = resolvePolicy(config, bashRequest("git status | unknowncmd"));
   assert.equal(policy.state, "deny");
-  assert.equal(policy.source, "default");
-  assert.equal(request.bashAnalysis?.isComplex, true);
+  assert.equal(policy.source, "tool");
 });
 
-test("complex pipelines still honor bash deny rules", () => {
+test("piped pipelines still honor bash deny rules", () => {
   const config: PermissionConfig = {
     ...baseConfig,
     tools: { ...baseConfig.tools, bash: "allow" },
@@ -156,7 +152,52 @@ test("complex pipelines still honor bash deny rules", () => {
   assert.equal(deniedStage.matchedPattern, "rm *");
 });
 
-test("complex pipelines honor ask and auto bash rules", () => {
+test("piped allow fallback applies only when every segment is allowed", () => {
+  const config: PermissionConfig = {
+    ...baseConfig,
+    tools: { ...baseConfig.tools, bash: "ask" },
+    bash: {
+      "git status*": "allow",
+      "git log*": "allow",
+      "head*": "allow",
+      "sh*": "ask",
+      "rm *": "deny",
+    },
+    settings: { piped_allow_fallback: "auto" },
+  };
+
+  const allowed = resolvePolicy(config, bashRequest("git status | head"));
+  assert.equal(allowed.state, "auto");
+  assert.equal(allowed.source, "piped-fallback");
+
+  const listed = resolvePolicy(config, bashRequest("git status && git log | head"));
+  assert.equal(listed.state, "auto");
+  assert.equal(listed.source, "piped-fallback");
+
+  const unmatched = resolvePolicy(config, bashRequest("git status | unknowncmd"));
+  assert.equal(unmatched.state, "ask");
+  assert.equal(unmatched.source, "tool");
+
+  const asked = resolvePolicy(config, bashRequest("git status | sh"));
+  assert.equal(asked.state, "ask");
+  assert.equal(asked.source, "bash");
+  assert.equal(asked.matchedPattern, "sh*");
+
+  const denied = resolvePolicy(config, bashRequest("git status | rm -rf /"));
+  assert.equal(denied.state, "deny");
+  assert.equal(denied.source, "bash");
+  assert.equal(denied.matchedPattern, "rm *");
+
+  const substituted = resolvePolicy(config, bashRequest("echo $(git status)"));
+  assert.equal(substituted.state, "ask");
+  assert.equal(substituted.source, "tool");
+
+  const simple = resolvePolicy(config, bashRequest("git status"));
+  assert.equal(simple.state, "allow");
+  assert.equal(simple.source, "bash");
+});
+
+test("piped pipelines honor ask and auto bash rules", () => {
   const askConfig: PermissionConfig = {
     ...baseConfig,
     tools: { ...baseConfig.tools, bash: "allow" },
@@ -231,7 +272,7 @@ test("external directory rules replace the normal tool policy", () => {
   assert.equal(policy.source, "external");
 });
 
-test("session wildcard approvals do not apply to complex chained commands", () => {
+test("session wildcard approvals do not apply to piped commands", () => {
   const rules: AllowAlwaysRule[] = [
     { tool: "bash", kind: "wildcard", body: "git status*" },
   ];
@@ -246,7 +287,7 @@ test("session wildcard approvals do not apply to complex chained commands", () =
   );
 });
 
-test("session exact approvals apply to complex chained commands", () => {
+test("session exact approvals apply to piped commands", () => {
   const command = "git status | sh";
   const rules: AllowAlwaysRule[] = [
     { tool: "bash", kind: "exact", body: command },

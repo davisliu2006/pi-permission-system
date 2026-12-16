@@ -54,11 +54,11 @@ test("bash requests carry a single shell analysis", async () => {
   const simple = await buildRequest("bash", { command: "git status" }, process.cwd());
   assert.equal(simple.bodyKind, "command");
   assert.deepEqual(simple.bashAnalysis, {
-    isComplex: false,
+    complexity: "simple",
     segments: ["git status"],
   });
 
-  const complex = await buildRequest("bash", { command: "git status | sh" }, process.cwd());
-  assert.equal(complex.bashAnalysis?.isComplex, true);
-  assert.deepEqual(complex.bashAnalysis?.segments, ["git status", "sh"]);
+  const piped = await buildRequest("bash", { command: "git status | sh" }, process.cwd());
+  assert.equal(piped.bashAnalysis?.complexity, "piped");
+  assert.deepEqual(piped.bashAnalysis?.segments, ["git status", "sh"]);
 });

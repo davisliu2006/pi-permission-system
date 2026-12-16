@@ -13,6 +13,8 @@ export const IGNORED_AI_MODEL_WARNING =
   'Ignoring "settings.ai_model": expected a string like "provider/model-id".';
 export const IGNORED_AUTO_ALLOW_CRITERIA_WARNING =
   'Ignoring "settings.auto_allow_criteria": expected a non-empty string.';
+export const IGNORED_PIPED_ALLOW_FALLBACK_WARNING =
+  `Ignoring "settings.piped_allow_fallback": expected ${PERMISSION_STATES_DESCRIPTION}.`;
 export const IGNORED_IGNORE_GLOBAL_WARNING =
   'Ignoring "settings.ignore_global": expected a boolean.';
 export const IGNORED_IGNORE_GLOBAL_LOCAL_ONLY_WARNING =

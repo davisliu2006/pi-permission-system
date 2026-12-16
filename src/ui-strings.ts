@@ -39,7 +39,7 @@ function buildSelectorSummaryLines(
   ];
   if (request.bodyKind === "command") {
     lines.push({ label: "Command", value: preview(request.body, 600) });
-    if (request.bashAnalysis?.isComplex) {
+    if (request.bashAnalysis && request.bashAnalysis.complexity !== "simple") {
       lines.push({ value: CHAINED_BASH_NOTE });
     }
   } else if (request.bodyKind === "path") {

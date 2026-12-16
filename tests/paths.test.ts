@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,7 +35,10 @@ test("resolves inside and outside paths", async () => {
 
     const outsideResult = await resolveToolPath(project, "../outside.txt");
     assert.equal(outsideResult.outsideCwd, true);
-    assert.equal(outsideResult.permissionPath, toPermissionPath(outside));
+    assert.equal(
+      outsideResult.permissionPath,
+      toPermissionPath(await realpath(outside))
+    );
 
     const missingResult = await resolveToolPath(project, "new-dir/new-file.txt");
     assert.equal(missingResult.outsideCwd, false);

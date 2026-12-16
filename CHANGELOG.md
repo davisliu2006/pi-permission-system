@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Added `settings.piped_allow_fallback` so that piped `allow` matches fall back to the policy described in the setting rather than to `tools.bash`.
+
 ## [0.4.0] — 2026-11-11
 
 ### Added
