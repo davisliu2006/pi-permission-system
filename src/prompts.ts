@@ -106,7 +106,7 @@ export function buildPurposeInstructions(context: string): string {
     `Command: grep -rnEI --color=never --exclude-dir={node_modules} --include=\\*.py -B 2 -A 3 "^[[:space:]]*[^/]*\\b(func_1|func_2)\\s*(" .`,
     "Searches the project for instances of func_1 or func_2.",
     "",
-    "Explain why the following request is being made in a single sentence.",
+    "Explain the purpose of the following request in a single sentence.",
     "Do not use markdown or quotes.",
     "",
     `Request summary:\n${context}`,
