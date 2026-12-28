@@ -36,8 +36,7 @@ test("highlights warning ranges in the styled bash command", () => {
     "<accent><bold>Command:</bold></accent>"
       + " "
       + "<text>git status && </text>"
-      + "<warning>curl</warning>"
-      + "<text> https://example.com</text>"
+      + "<warning>curl https://example.com</warning>"
   );
   assert.equal(
     buildPlainSelectorSummary(commandRequest(command)),
@@ -60,7 +59,7 @@ test("merges overlapping warning highlights", () => {
 test("keeps highlights aligned after CRLF normalization and truncation", () => {
   const warningsAtEnd = "echo ok\r\ncurl https://example.com";
   const line = commandLine(buildStyledSelectorSummary(theme, commandRequest(warningsAtEnd)));
-  assert.ok(line.includes("<warning>curl</warning>"));
+  assert.ok(line.includes("<warning>curl https://example.com</warning>"));
 
   const longCommand = `echo $( ${"a".repeat(600)} )`;
   const truncated = commandLine(buildStyledSelectorSummary(theme, commandRequest(longCommand)));

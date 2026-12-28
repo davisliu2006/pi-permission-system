@@ -104,28 +104,28 @@ function scanRange(
   let index = 0;
   let expectCommand = true;
   let afterAssignment = false;
-  let pendingWrapper: {
-    category: "privilege" | "wrapper";
+  let pendingCommand: {
+    category: ShellWarningCategory;
     start: number;
     end: number;
   } | undefined;
 
-  const trackWrappedEnd = (end: number): void => {
-    if (pendingWrapper) {pendingWrapper.end = offset + end;}
+  const trackCommandEnd = (end: number): void => {
+    if (pendingCommand) {pendingCommand.end = offset + end;}
   };
 
-  const flushWrapper = (): void => {
-    if (!pendingWrapper) {return;}
+  const flushCommand = (): void => {
+    if (!pendingCommand) {return;}
     warnings.push({
-      category: pendingWrapper.category,
-      start: pendingWrapper.start,
-      end: pendingWrapper.end,
+      category: pendingCommand.category,
+      start: pendingCommand.start,
+      end: pendingCommand.end,
     });
-    pendingWrapper = undefined;
+    pendingCommand = undefined;
   };
 
   const finishConstruct = (end: number): void => {
-    trackWrappedEnd(end);
+    trackCommandEnd(end);
     if (!afterAssignment) {expectCommand = false;}
     afterAssignment = false;
   };
@@ -190,7 +190,7 @@ function scanRange(
 
     // closing paren
     if (c === ")") {
-      flushWrapper();
+      flushCommand();
       index++;
       expectCommand = false;
       continue;
@@ -198,7 +198,7 @@ function scanRange(
 
     // & or &&
     if (c === "&") {
-      flushWrapper();
+      flushCommand();
       if (command[index+1] === "&") { // &&
         index += 2;
       } else { // background process
@@ -216,7 +216,7 @@ function scanRange(
 
     // | or ||
     if (c === "|") {
-      flushWrapper();
+      flushCommand();
       index += command[index+1] === "|" || command[index+1] === "&" ? 2 : 1;
       expectCommand = true;
       afterAssignment = false;
@@ -225,7 +225,7 @@ function scanRange(
 
     // seperator
     if (c === ";" || c === "\n" || c === "\r") {
-      flushWrapper();
+      flushCommand();
       index++;
       expectCommand = true;
       afterAssignment = false;
@@ -250,7 +250,7 @@ function scanRange(
       afterAssignment = false;
       // privilege command
       if (PRIVILEGE_COMMANDS.has(name)) {
-        pendingWrapper = {
+        pendingCommand = {
           category: "privilege",
           start: offset + word.start,
           end: offset + word.end,
@@ -262,7 +262,7 @@ function scanRange(
 
       // passthrough wrapper
       if (PASSTHROUGH_WRAPPERS.has(name)) {
-        pendingWrapper = {
+        pendingCommand = {
           category: "wrapper",
           start: offset + word.start,
           end: offset + word.end,
@@ -273,7 +273,14 @@ function scanRange(
       }
 
       // generic command check
-      emitCommandWarning(name, offset + word.start, offset + word.end, warnings);
+      const category = commandWarningCategory(name);
+      if (category) {
+        pendingCommand = {
+          category,
+          start: offset + word.start,
+          end: offset + word.end,
+        };
+      }
       index = word.end;
       expectCommand = false;
       continue;
@@ -282,7 +289,7 @@ function scanRange(
     // scan for substitutions in arguments
     if (c === "'" || c === '"') {
       const quoted = readQuoted(command, index);
-      trackWrappedEnd(quoted.end);
+      trackCommandEnd(quoted.end);
       if (!quoted.closed) {
         warnings.push({
           category: "complex",
@@ -290,7 +297,7 @@ function scanRange(
           end: offset + command.length,
         });
         scanSubstitutionsIn(command, quoted.contentStart, command.length, offset, warnings);
-        flushWrapper();
+        flushCommand();
         return;
       }
       if (c === '"') {
@@ -308,7 +315,7 @@ function scanRange(
 
     const word = readWord(command, index);
     if (word) {
-      trackWrappedEnd(word.end);
+      trackCommandEnd(word.end);
       scanSubstitutionsIn(command, word.start, word.end, offset, warnings);
       index = word.end;
       continue;
@@ -317,7 +324,7 @@ function scanRange(
     index++;
   }
 
-  flushWrapper();
+  flushCommand();
 }
 
 /**
@@ -382,18 +389,10 @@ function scanBackticks(
 }
 
 /**
- * Emits network, destructive, or executes warnings for a command name.
+ * Returns the network, destructive, or executes category for a command name.
  */
-function emitCommandWarning(
-  name: string,
-  start: number,
-  end: number,
-  warnings: ShellWarning[]
-): void {
-  const category = COMMAND_CATEGORY_SETS.find(([names]) => names.has(name))?.[1];
-  if (category) {
-    warnings.push({ category, start, end });
-  }
+function commandWarningCategory(name: string): ShellWarningCategory | undefined {
+  return COMMAND_CATEGORY_SETS.find(([names]) => names.has(name))?.[1];
 }
 
 /**
