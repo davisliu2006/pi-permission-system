@@ -24,8 +24,9 @@ const COMPLEX: ShellCommandAnalysis = { complexity: "complex", segments: [] };
  * - `|` and `|&` outside quotes (marks as "piped")
  *
  * Treats as "complex":
- * - Substitutions like `\`command\`` and `$(command)`
- * - Background `&`, parentheses, and unterminated quotes
+ * - Command substitutions like `\`command\`` and `$(command)`
+ * - Process substitutions like `<(command)` and `>(command)`
+ * - Background `&`, subshells `()`, and unterminated quotes
  */
 export function analyzeShellCommand(command: string): ShellCommandAnalysis {
   let quote: "'" | '"' | undefined;

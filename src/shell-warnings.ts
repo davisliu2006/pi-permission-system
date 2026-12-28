@@ -1,6 +1,7 @@
 /**
  * Heuristic shell warnings for the permission prompt.
  * Each warning has a category and an index range in the command string.
+ * Warnings target common high-impact cases only and are NOT EXHAUSTIVE.
  */
 
 export type ShellWarningCategory =
@@ -8,7 +9,7 @@ export type ShellWarningCategory =
   | "privilege"
   | "destructive"
   | "executes"
-  | "other"
+  | "wrapper"
   | "complex";
 
 export type ShellWarning = {
@@ -24,28 +25,14 @@ type Word = {
 };
 
 const NETWORK_COMMANDS = new Set([
-  "aria2c",
   "curl",
-  "ftp",
-  "http",
-  "https",
-  "httpie",
-  "lftp",
-  "nc",
-  "ncat",
-  "netcat",
   "rsync",
   "scp",
   "sftp",
-  "socat",
-  "ssh",
   "wget",
 ]);
 
 const PRIVILEGE_COMMANDS = new Set([
-  "doas",
-  "pkexec",
-  "su",
   "sudo",
 ]);
 
@@ -53,23 +40,14 @@ const DESTRUCTIVE_COMMANDS = new Set([
   "dd",
   "rm",
   "rmdir",
-  "shred",
-  "unlink",
-]);
-
-const OTHER_COMMANDS = new Set([
-  "env",
 ]);
 
 const EXECUTES_COMMANDS = new Set([
-  "ash",
   "bash",
   "bun",
-  "csh",
   "dash",
   "deno",
   "fish",
-  "ksh",
   "lua",
   "node",
   "nodejs",
@@ -82,21 +60,29 @@ const EXECUTES_COMMANDS = new Set([
   "python3",
   "ruby",
   "sh",
-  "tcsh",
+  "ts-node",
   "zsh",
 ]);
 
 const PASSTHROUGH_WRAPPERS = new Set([
-  "builtin",
   "command",
   "env",
-  "exec",
   "nice",
   "nohup",
+  "setsid",
+  "stdbuf",
   "time",
-  "watch",
+  "timeout",
   "xargs",
 ]);
+
+const COMMAND_CATEGORY_SETS: Array<
+  [ReadonlySet<string>, ShellWarningCategory]
+> = [
+  [EXECUTES_COMMANDS, "executes"],
+  [NETWORK_COMMANDS, "network"],
+  [DESTRUCTIVE_COMMANDS, "destructive"],
+];
 
 /**
  * Scans a shell command for warning categories and source ranges.
@@ -118,6 +104,31 @@ function scanRange(
   let index = 0;
   let expectCommand = true;
   let afterAssignment = false;
+  let pendingWrapper: {
+    category: "privilege" | "wrapper";
+    start: number;
+    end: number;
+  } | undefined;
+
+  const trackWrappedEnd = (end: number): void => {
+    if (pendingWrapper) {pendingWrapper.end = offset + end;}
+  };
+
+  const flushWrapper = (): void => {
+    if (!pendingWrapper) {return;}
+    warnings.push({
+      category: pendingWrapper.category,
+      start: pendingWrapper.start,
+      end: pendingWrapper.end,
+    });
+    pendingWrapper = undefined;
+  };
+
+  const finishConstruct = (end: number): void => {
+    trackWrappedEnd(end);
+    if (!afterAssignment) {expectCommand = false;}
+    afterAssignment = false;
+  };
 
   while (index < command.length) {
     const c = command[index]!;
@@ -135,29 +146,26 @@ function scanRange(
     }
 
     // arithmetic
-    if (startsWith(command, index, "$((")) {
+    if (command.startsWith("$((", index)) {
       const close = findArithmeticClose(command, index+3);
       const end = close === -1 ? command.length : close;
       scanSubstitutionsIn(command, index, end, offset, warnings);
       index = end;
-      if (!afterAssignment) {expectCommand = false;}
-      afterAssignment = false;
+      finishConstruct(index);
       continue;
     }
 
     // command substitution ($())
-    if (startsWith(command, index, "$(")) {
+    if (command.startsWith("$(", index)) {
       index = scanGroup(command, index, index+2, offset, warnings);
-      if (!afterAssignment) {expectCommand = false;}
-      afterAssignment = false;
+      finishConstruct(index);
       continue;
     }
 
     // command substitution (backticks)
     if (c === "`") {
       index = scanBackticks(command, index, offset, warnings);
-      if (!afterAssignment) {expectCommand = false;}
-      afterAssignment = false;
+      finishConstruct(index);
       continue;
     }
 
@@ -167,8 +175,7 @@ function scanRange(
       && command[index+1] === "("
     ) {
       index = scanGroup(command, index, index+2, offset, warnings);
-      if (!afterAssignment) {expectCommand = false;}
-      afterAssignment = false;
+      finishConstruct(index);
       continue;
     }
 
@@ -177,13 +184,13 @@ function scanRange(
       const dollarPrefix = index > 0 && command[index-1] === "$";
       const constructStart = dollarPrefix ? index-1 : index;
       index = scanGroup(command, constructStart, index+1, offset, warnings);
-      if (!afterAssignment) {expectCommand = false;}
-      afterAssignment = false;
+      finishConstruct(index);
       continue;
     }
 
     // closing paren
     if (c === ")") {
+      flushWrapper();
       index++;
       expectCommand = false;
       continue;
@@ -191,6 +198,7 @@ function scanRange(
 
     // & or &&
     if (c === "&") {
+      flushWrapper();
       if (command[index+1] === "&") { // &&
         index += 2;
       } else { // background process
@@ -208,6 +216,7 @@ function scanRange(
 
     // | or ||
     if (c === "|") {
+      flushWrapper();
       index += command[index+1] === "|" || command[index+1] === "&" ? 2 : 1;
       expectCommand = true;
       afterAssignment = false;
@@ -216,6 +225,7 @@ function scanRange(
 
     // seperator
     if (c === ";" || c === "\n" || c === "\r") {
+      flushWrapper();
       index++;
       expectCommand = true;
       afterAssignment = false;
@@ -238,31 +248,41 @@ function scanRange(
 
       const name = commandBasename(word.text);
       afterAssignment = false;
+      // privilege command
       if (PRIVILEGE_COMMANDS.has(name)) {
-        warnings.push({
+        pendingWrapper = {
           category: "privilege",
           start: offset + word.start,
           end: offset + word.end,
-        });
-        index = skipWrapperArgs(command, word.end, name);
+        };
+        index = word.end;
+        expectCommand = false;
         continue;
       }
 
+      // passthrough wrapper
       if (PASSTHROUGH_WRAPPERS.has(name)) {
-        emitCommandWarning(name, offset + word.start, offset + word.end, warnings);
-        index = skipWrapperArgs(command, word.end, name);
+        pendingWrapper = {
+          category: "wrapper",
+          start: offset + word.start,
+          end: offset + word.end,
+        };
+        index = word.end;
+        expectCommand = false;
         continue;
       }
 
+      // generic command check
       emitCommandWarning(name, offset + word.start, offset + word.end, warnings);
       index = word.end;
       expectCommand = false;
       continue;
     }
 
-    // argument / redirection text
+    // scan for substitutions in arguments
     if (c === "'" || c === '"') {
       const quoted = readQuoted(command, index);
+      trackWrappedEnd(quoted.end);
       if (!quoted.closed) {
         warnings.push({
           category: "complex",
@@ -270,6 +290,7 @@ function scanRange(
           end: offset + command.length,
         });
         scanSubstitutionsIn(command, quoted.contentStart, command.length, offset, warnings);
+        flushWrapper();
         return;
       }
       if (c === '"') {
@@ -287,6 +308,7 @@ function scanRange(
 
     const word = readWord(command, index);
     if (word) {
+      trackWrappedEnd(word.end);
       scanSubstitutionsIn(command, word.start, word.end, offset, warnings);
       index = word.end;
       continue;
@@ -294,19 +316,21 @@ function scanRange(
 
     index++;
   }
+
+  flushWrapper();
 }
 
 /**
- * Flags a parenthesized group as complex and scans its inner commands.
+ * Flags a parenthesized or backtick group as complex and scans its contents.
  */
-function scanGroup(
+function scanNestedConstruct(
   command: string,
   constructStart: number,
   innerStart: number,
+  close: number,
   offset: number,
   warnings: ShellWarning[]
 ): number {
-  const close = findMatchingParen(command, innerStart-1);
   const innerEnd = close === -1 ? command.length : close;
   const constructEnd = close === -1 ? command.length : close+1;
   warnings.push({
@@ -319,7 +343,27 @@ function scanGroup(
 }
 
 /**
- * Scans a backtick group
+ * Flags a parenthesized group as complex and scans its inner commands.
+ */
+function scanGroup(
+  command: string,
+  constructStart: number,
+  innerStart: number,
+  offset: number,
+  warnings: ShellWarning[]
+): number {
+  return scanNestedConstruct(
+    command,
+    constructStart,
+    innerStart,
+    findMatchingParen(command, innerStart-1),
+    offset,
+    warnings
+  );
+}
+
+/**
+ * Scans a backtick group.
  */
 function scanBackticks(
   command: string,
@@ -327,72 +371,18 @@ function scanBackticks(
   offset: number,
   warnings: ShellWarning[]
 ): number {
-  const close = findClosingBacktick(command, start+1);
-  const innerEnd = close === -1 ? command.length : close;
-  const constructEnd = close === -1 ? command.length : close+1;
-  warnings.push({
-    category: "complex",
-    start: offset + start,
-    end: offset + constructEnd,
-  });
-  scanRange(command.slice(start+1, innerEnd), offset + start + 1, warnings);
-  return constructEnd;
+  return scanNestedConstruct(
+    command,
+    start,
+    start+1,
+    findClosingBacktick(command, start+1),
+    offset,
+    warnings
+  );
 }
 
 /**
- * Skips a wrapper's assignments and flags, landing on the wrapped command.
- */
-function skipWrapperArgs(command: string, index: number, wrapper: string): number {
-  let cursor = index;
-  while (cursor < command.length) {
-    while (cursor < command.length && isWhitespace(command[cursor]!)) {cursor++;}
-    if (cursor >= command.length) {return cursor;}
-
-    const word = readWord(command, cursor);
-    if (!word) {return cursor;}
-
-    if (isAssignment(word.text)) {
-      cursor = word.end;
-      continue;
-    }
-
-    if (!word.text.startsWith("-") || word.text === "-") {
-      return cursor;
-    }
-
-    if (wrapper === "env" || PRIVILEGE_COMMANDS.has(wrapper)) {
-      return cursor;
-    }
-
-    cursor = word.end;
-    if (wrapperTakesOptionArg(wrapper, word.text)) {
-      while (cursor < command.length && isWhitespace(command[cursor]!)) {cursor++;}
-      const optionArg = readWord(command, cursor);
-      if (optionArg) {cursor = optionArg.end;}
-    }
-  }
-  return cursor;
-}
-
-/**
- * Returns whether a wrapper option consumes a following argument.
- */
-function wrapperTakesOptionArg(wrapper: string, option: string): boolean {
-  if (option.includes("=")) {return false;}
-  if (wrapper === "nice") {return option === "-n" || option === "--adjustment";}
-  if (wrapper === "xargs") {
-    return option === "-I"
-      || option === "-n"
-      || option === "-P"
-      || option === "-E"
-      || option === "-L"
-      || option === "-s";
-  }
-  return false;
-}
-
-/**
- * Emits network, destructive, executes, or other warnings for a command name.
+ * Emits network, destructive, or executes warnings for a command name.
  */
 function emitCommandWarning(
   name: string,
@@ -400,24 +390,9 @@ function emitCommandWarning(
   end: number,
   warnings: ShellWarning[]
 ): void {
-  if (name === "mkfs" || name.startsWith("mkfs.")) {
-    warnings.push({ category: "destructive", start, end });
-    return;
-  }
-  if (EXECUTES_COMMANDS.has(name)) {
-    warnings.push({ category: "executes", start, end });
-    return;
-  }
-  if (OTHER_COMMANDS.has(name)) {
-    warnings.push({ category: "other", start, end });
-    return;
-  }
-  if (NETWORK_COMMANDS.has(name)) {
-    warnings.push({ category: "network", start, end });
-    return;
-  }
-  if (DESTRUCTIVE_COMMANDS.has(name)) {
-    warnings.push({ category: "destructive", start, end });
+  const category = COMMAND_CATEGORY_SETS.find(([names]) => names.has(name))?.[1];
+  if (category) {
+    warnings.push({ category, start, end });
   }
 }
 
@@ -443,13 +418,13 @@ function scanSubstitutionsIn(
       index = quoted.closed ? quoted.end : end;
       continue;
     }
-    if (startsWith(command, index, "$((") && index + 3 <= end) {
-      const close = findArithmeticClose(command, index + 3);
+    if (command.startsWith("$((", index) && index+3 <= end) {
+      const close = findArithmeticClose(command, index+3);
       index = close === -1 || close > end ? end : close;
       continue;
     }
-    if (startsWith(command, index, "$(") && index + 2 <= end) {
-      const next = scanGroup(command, index, index + 2, offset, warnings);
+    if (command.startsWith("$(", index) && index+2 <= end) {
+      const next = scanGroup(command, index, index+2, offset, warnings);
       index = next;
       continue;
     }
@@ -580,22 +555,16 @@ function findClosingBacktick(command: string, start: number): number {
  * Returns the index after the `))` closing an arithmetic expansion.
  */
 function findArithmeticClose(command: string, start: number): number {
-  let index = start;
-  while (index < command.length-1) {
-    if (command[index] === ")" && command[index+1] === ")") {
-      return index+2;
-    }
-    index++;
-  }
-  return -1;
+  const close = command.indexOf("))", start);
+  return close === -1 ? -1 : close + 2;
 }
 
 /**
  * Returns the index after skipping a comment (#...).
  */
 function skipComment(command: string, index: number): number {
-  while (index < command.length && command[index] !== "\n") {index++;}
-  return index;
+  const newline = command.indexOf("\n", index);
+  return newline === -1 ? command.length : newline;
 }
 
 /**
@@ -609,8 +578,7 @@ function isAssignment(text: string): boolean {
  * Returns a command name with any directory prefix stripped.
  */
 function commandBasename(text: string): string {
-  const slash = text.lastIndexOf("/");
-  return slash >= 0 ? text.slice(slash+1) : text;
+  return text.slice(text.lastIndexOf("/") + 1);
 }
 
 /**
@@ -638,28 +606,17 @@ function isWordBoundary(character: string): boolean {
 }
 
 /**
- * Returns whether command starts with value at index.
- */
-function startsWith(command: string, index: number, value: string): boolean {
-  return command.startsWith(value, index);
-}
-
-/**
  * Removes duplicate warnings and sorts them by position.
  */
 function dedupeWarnings(warnings: ShellWarning[]): ShellWarning[] {
-  const seen = new Set<string>();
-  const unique: ShellWarning[] = [];
+  const unique = new Map<string, ShellWarning>();
   for (const warning of warnings) {
     const key = `${warning.category}:${warning.start}:${warning.end}`;
-    if (seen.has(key)) {continue;}
-    seen.add(key);
-    unique.push(warning);
+    if (!unique.has(key)) {unique.set(key, warning);}
   }
-  unique.sort((left, right) => (
+  return [...unique.values()].sort((left, right) => (
     left.start - right.start
     || left.end - right.end
     || left.category.localeCompare(right.category)
   ));
-  return unique;
 }

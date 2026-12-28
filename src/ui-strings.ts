@@ -4,6 +4,7 @@ import {
   ALLOW_ALWAYS_WILDCARD,
 } from "./constants.ts";
 import { resolveAllowAlwaysMode } from "./policy-bash.ts";
+import { scanShellWarnings } from "./shell-warnings.ts";
 import type { PermissionRequest, PolicyResolution } from "./types.ts";
 
 export const STATUS_SUMMARIZING_REQUEST = "Summarizing permission request...";
@@ -28,6 +29,39 @@ type SummaryLine = {
 function preview(value: string, limit: number): string {
   const normalized = value.replace(/\r\n/g, "\n");
   return normalized.length > limit ? `${normalized.slice(0, limit)}...` : normalized;
+}
+
+/**
+ * Styles a bash command, highlighting shell warning ranges.
+ */
+function styleCommand(theme: Theme, command: string): string {
+  const normalized = command.replace(/\r\n/g, "\n");
+  const value = preview(normalized, 600);
+  const warnings = scanShellWarnings(normalized);
+  if (warnings.length === 0) {
+    return theme.fg("text", ` ${value}`);
+  }
+
+  const displayed = value;
+  const highlighted = new Array<boolean>(displayed.length).fill(false);
+  for (const warning of warnings) {
+    const start = Math.max(0, warning.start);
+    const end = Math.min(displayed.length, warning.end);
+    for (let index = start; index < end; index++) {
+      highlighted[index] = true;
+    }
+  }
+
+  let output = "";
+  let start = 0;
+  while (start < displayed.length) {
+    const warning = highlighted[start]!;
+    let end = start + 1;
+    while (end < displayed.length && highlighted[end] === warning) {end++;}
+    output += theme.fg(warning ? "warning" : "text", displayed.slice(start, end));
+    start = end;
+  }
+  return ` ${output}`;
 }
 
 function buildSelectorSummaryLines(
@@ -85,6 +119,10 @@ export function buildStyledSelectorSummary(
     if (line.label === "Purpose") {
       return theme.fg("accent", theme.bold(`${line.label}:`))
         + theme.fg("muted", ` ${line.value}`);
+    }
+    if (line.label === "Command") {
+      return theme.fg("accent", theme.bold(`${line.label}:`))
+        + styleCommand(theme, request.body);
     }
     return theme.fg("accent", theme.bold(`${line.label}:`))
       + theme.fg("text", ` ${line.value}`);
