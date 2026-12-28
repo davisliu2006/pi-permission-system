@@ -1,8 +1,6 @@
 import { describePolicy } from "./policy.ts";
 import type { PermissionRequest, PolicyResolution } from "./types.ts";
 
-const EXTERNAL_DIRECTORY_NOTE = "Outside the working directory.";
-
 function preview(value: string, limit: number): string {
   const normalized = value.replace(/\r\n/g, "\n");
   return normalized.length > limit ? `${normalized.slice(0, limit)}...` : normalized;
@@ -58,15 +56,13 @@ export function buildClassifierPromptContext(request: PermissionRequest): string
 export function buildPurposePromptContext(request: PermissionRequest): string {
   const lines = [
     `Tool: ${request.toolName}`,
+    `Working directory: ${request.cwd}`,
   ];
 
   if (request.bodyKind === "command") {
     lines.push(`Command:\n${preview(request.body, 600)}`);
   } else if (request.bodyKind === "path") {
     lines.push(`Path: ${preview(request.body, 400)}`);
-    if (request.isExternalDirectory) {
-      lines.push(EXTERNAL_DIRECTORY_NOTE);
-    }
   } else {
     lines.push(`Input: ${preview(request.body, 600)}`);
   }
