@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added a heuristic warning scanner for bash commands that highlights flagged constructs (such as "network", "destructive", and "privilege"). The permission prompt highlights flagged sections and shows category tags for warnings.
+
 ## [0.5.0] — 2026-12-27
 
 ### Added
